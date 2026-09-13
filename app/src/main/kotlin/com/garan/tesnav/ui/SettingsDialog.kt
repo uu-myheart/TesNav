@@ -36,6 +36,7 @@ class SettingsDialog(
 ) {
     private val observationJobs = mutableListOf<Job>()
     private var applyingSyncToggle = false
+    private var applyingNavActivePriorityToggle = false
     private var renderedRouteSignature: String? = null
 
     fun show() {
@@ -62,6 +63,12 @@ class SettingsDialog(
             text = "同步特斯拉导航"
             textSize = 17f
             isChecked = service.teslaSyncEnabled.value
+        }
+        @Suppress("DEPRECATION")
+        val teslaNavActivePriorityToggle = Switch(context).apply {
+            text = "is_tesla_nav_active优先"
+            textSize = 17f
+            isChecked = service.teslaNavActivePriority.value
         }
         val webSocketText = bodyText("Comma WebSocket：STOPPED")
         val teslaNavigationText = bodyText("is_tesla_nav_active：断开")
@@ -138,6 +145,7 @@ class SettingsDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(20))
             addView(syncToggle, matchWidthParams())
+            addView(teslaNavActivePriorityToggle, matchWidthParams(dp(8)))
             addView(webSocketText, matchWidthParams(dp(12)))
             addView(teslaNavigationText, matchWidthParams(dp(6)))
             addView(webSocketErrorText, matchWidthParams(dp(6)))
@@ -167,6 +175,9 @@ class SettingsDialog(
         syncToggle.setOnCheckedChangeListener { _, enabled ->
             if (!applyingSyncToggle) service.setTeslaSyncEnabled(enabled)
         }
+        teslaNavActivePriorityToggle.setOnCheckedChangeListener { _, enabled ->
+            if (!applyingNavActivePriorityToggle) service.setTeslaNavActivePriority(enabled)
+        }
         routeOverviewToggle.setOnCheckedChangeListener { _, enabled ->
             routeOverviewPreferences.edit().putBoolean(SHOW_ROUTE_OVERVIEW, enabled).apply()
             routeOverviewBlock.visibility = if (enabled) View.VISIBLE else View.GONE
@@ -190,6 +201,15 @@ class SettingsDialog(
                     applyingSyncToggle = true
                     syncToggle.isChecked = enabled
                     applyingSyncToggle = false
+                }
+            }
+        }
+        observationJobs += scope.launch {
+            service.teslaNavActivePriority.collect { enabled ->
+                if (teslaNavActivePriorityToggle.isChecked != enabled) {
+                    applyingNavActivePriorityToggle = true
+                    teslaNavActivePriorityToggle.isChecked = enabled
+                    applyingNavActivePriorityToggle = false
                 }
             }
         }
