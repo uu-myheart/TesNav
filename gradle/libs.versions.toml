@@ -4,6 +4,7 @@ amapNavi = "11.2.100_3dmap11.2.100_loc11.2.100_sea9.8.1"
 coreKtx = "1.17.0"
 coroutines = "1.10.2"
 gson = "2.13.1"
+kotlin = "2.2.10"
 okhttp = "4.12.0"
 
 [libraries]
@@ -15,3 +16,5 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

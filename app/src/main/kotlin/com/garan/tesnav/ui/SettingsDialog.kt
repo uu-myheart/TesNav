@@ -15,8 +15,8 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import com.amap.api.navi.model.AMapNaviPath
-import com.garan.tesnav.export.ExportConnectionState
 import com.garan.tesnav.model.GeoPoint
+import com.garan.tesnav.model.ScreenmateTeslaNavState
 import com.garan.tesnav.service.NavigationForegroundService
 import com.garan.tesnav.util.RouteGeometrySimplifier
 import java.util.Locale
@@ -36,7 +36,6 @@ class SettingsDialog(
 ) {
     private val observationJobs = mutableListOf<Job>()
     private var applyingSyncToggle = false
-    private var applyingNavActivePriorityToggle = false
     private var renderedRouteSignature: String? = null
 
     fun show() {
@@ -64,14 +63,8 @@ class SettingsDialog(
             textSize = 17f
             isChecked = service.teslaSyncEnabled.value
         }
-        @Suppress("DEPRECATION")
-        val teslaNavActivePriorityToggle = Switch(context).apply {
-            text = "is_tesla_nav_active优先"
-            textSize = 17f
-            isChecked = service.teslaNavActivePriority.value
-        }
         val webSocketText = bodyText("Comma WebSocket：STOPPED")
-        val teslaNavigationText = bodyText("is_tesla_nav_active：断开")
+        val screenmateTeslaNavText = bodyText("screenmate_tesla_nav_active：断开")
         val homeAssistantConnectionText = bodyText("Home Assistant：DISABLED")
         val homeAssistantNavigationText = bodyText("HA 导航：未知")
         val destinationText = bodyText("HA 目的地：—")
@@ -145,9 +138,8 @@ class SettingsDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(20))
             addView(syncToggle, matchWidthParams())
-            addView(teslaNavActivePriorityToggle, matchWidthParams(dp(8)))
             addView(webSocketText, matchWidthParams(dp(12)))
-            addView(teslaNavigationText, matchWidthParams(dp(6)))
+            addView(screenmateTeslaNavText, matchWidthParams(dp(6)))
             addView(webSocketErrorText, matchWidthParams(dp(6)))
             addView(homeAssistantConnectionText, matchWidthParams(dp(16)))
             addView(homeAssistantNavigationText, matchWidthParams(dp(6)))
@@ -174,9 +166,6 @@ class SettingsDialog(
 
         syncToggle.setOnCheckedChangeListener { _, enabled ->
             if (!applyingSyncToggle) service.setTeslaSyncEnabled(enabled)
-        }
-        teslaNavActivePriorityToggle.setOnCheckedChangeListener { _, enabled ->
-            if (!applyingNavActivePriorityToggle) service.setTeslaNavActivePriority(enabled)
         }
         routeOverviewToggle.setOnCheckedChangeListener { _, enabled ->
             routeOverviewPreferences.edit().putBoolean(SHOW_ROUTE_OVERVIEW, enabled).apply()
@@ -205,24 +194,12 @@ class SettingsDialog(
             }
         }
         observationJobs += scope.launch {
-            service.teslaNavActivePriority.collect { enabled ->
-                if (teslaNavActivePriorityToggle.isChecked != enabled) {
-                    applyingNavActivePriorityToggle = true
-                    teslaNavActivePriorityToggle.isChecked = enabled
-                    applyingNavActivePriorityToggle = false
-                }
-            }
-        }
-        observationJobs += scope.launch {
             service.exporter.connectionState.collect { state ->
                 webSocketText.text = "Comma WebSocket：${state.name}"
-                renderTeslaNavigationState(teslaNavigationText, state)
             }
         }
         observationJobs += scope.launch {
-            service.commaStateStore.state.collect {
-                renderTeslaNavigationState(teslaNavigationText, service.exporter.connectionState.value)
-            }
+            service.screenmateTeslaNav.collect { renderScreenmateTeslaNav(screenmateTeslaNavText, it) }
         }
         observationJobs += scope.launch {
             service.exporter.lastError.collect { renderError(webSocketErrorText, it) }
@@ -264,11 +241,14 @@ class SettingsDialog(
         }
     }
 
-    private fun renderTeslaNavigationState(view: TextView, connectionState: ExportConnectionState) {
-        view.text = if (connectionState == ExportConnectionState.CONNECTED) {
-            "is_tesla_nav_active：${service.commaStateStore.state.value.isTeslaNavActive}"
+    private fun renderScreenmateTeslaNav(
+        view: TextView,
+        state: ScreenmateTeslaNavState,
+    ) {
+        view.text = if (state.available && state.active != null) {
+            "screenmate_tesla_nav_active：${state.active}"
         } else {
-            "is_tesla_nav_active：断开"
+            "screenmate_tesla_nav_active：断开"
         }
     }
 

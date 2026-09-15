@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "TesNav"
 include(":app")
+include(":screenmate-common")
+include(":screenmate-privileged")

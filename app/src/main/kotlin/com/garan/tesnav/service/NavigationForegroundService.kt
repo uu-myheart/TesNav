@@ -27,10 +27,12 @@ import com.garan.tesnav.export.ExportConnectionState
 import com.garan.tesnav.export.WebSocketNavigationDataExporter
 import com.garan.tesnav.homeassistant.HomeAssistantConnectionState
 import com.garan.tesnav.homeassistant.HomeAssistantNavigationClient
-import com.garan.tesnav.homeassistant.HomeAssistantNavigationState
 import com.garan.tesnav.homeassistant.TeslaNavigationDestination
 import com.garan.tesnav.model.GeoPoint
 import com.garan.tesnav.model.NavigationState
+import com.garan.tesnav.model.ScreenmateTeslaNavState
+import co.screenmate.can.privileged.PrivilegedBroadcastClient
+import co.screenmate.can.privileged.VendorSignals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,12 +60,14 @@ class NavigationForegroundService : Service() {
 
     private val mutableTeslaSyncEnabled = MutableStateFlow(false)
     val teslaSyncEnabled: StateFlow<Boolean> = mutableTeslaSyncEnabled.asStateFlow()
-    private val mutableTeslaNavActivePriority = MutableStateFlow(true)
-    val teslaNavActivePriority: StateFlow<Boolean> = mutableTeslaNavActivePriority.asStateFlow()
+    private val mutableScreenmateTeslaNav = MutableStateFlow(ScreenmateTeslaNavState())
+    val screenmateTeslaNav: StateFlow<ScreenmateTeslaNavState> = mutableScreenmateTeslaNav.asStateFlow()
+    private var screenmateClient: PrivilegedBroadcastClient? = null
+    private val screenmateNavRouteActiveId: Int =
+        VendorSignals["UI_NAV_ROUTE_ACTIVE"]?.propertyId ?: 0x21400306
 
-    private var commaStateReady = false
+    private var screenmateReady = false
     private var lastTeslaNavActive: Boolean? = null
-    private var lastHomeAssistantNavActive: Boolean? = null
     private var routeRequestDestination: TeslaNavigationDestination? = null
     private var activeTeslaDestination: TeslaNavigationDestination? = null
     private var failedTeslaDestination: TeslaNavigationDestination? = null
@@ -87,7 +91,6 @@ class NavigationForegroundService : Service() {
         commaStateStore = CommaStateStore()
         homeAssistantClient = HomeAssistantNavigationClient()
         mutableTeslaSyncEnabled.value = preferences().getBoolean(HA_SYNC_ENABLED, false)
-        mutableTeslaNavActivePriority.value = preferences().getBoolean(HA_TESLA_NAV_ACTIVE_PRIORITY, true)
         repository = NavigationRepository(applicationContext, stateStore) { path ->
             if (!::exporter.isInitialized) return@NavigationRepository
             if (path == null) {
@@ -113,6 +116,7 @@ class NavigationForegroundService : Service() {
         )
         observeRuntime()
         exporter.start()
+        startScreenmateClient()
         if (mutableTeslaSyncEnabled.value) startHomeAssistant()
     }
 
@@ -141,23 +145,50 @@ class NavigationForegroundService : Service() {
         mutableTeslaSyncEnabled.value = enabled
         preferences().edit().putBoolean(HA_SYNC_ENABLED, enabled).apply()
         resetTeslaSyncTracking()
-        if (enabled) startHomeAssistant() else homeAssistantClient.stop()
-    }
-
-    fun setTeslaNavActivePriority(enabled: Boolean) {
-        if (mutableTeslaNavActivePriority.value == enabled) return
-        mutableTeslaNavActivePriority.value = enabled
-        preferences().edit().putBoolean(HA_TESLA_NAV_ACTIVE_PRIORITY, enabled).apply()
-        applyNavigationSource()
+        if (enabled) {
+            startHomeAssistant()
+            applyScreenmateNavActive(mutableScreenmateTeslaNav.value)
+        } else {
+            homeAssistantClient.stop()
+        }
     }
 
     override fun onDestroy() {
+        stopScreenmateClient()
         if (::homeAssistantClient.isInitialized) homeAssistantClient.release()
         if (::exporter.isInitialized) exporter.stop()
         if (::repository.isInitialized) repository.release()
         releaseWakeLock()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun startScreenmateClient() {
+        val client = PrivilegedBroadcastClient(
+            applicationContext,
+            requestedSignals = intArrayOf(screenmateNavRouteActiveId),
+        )
+        screenmateClient = client
+        client.start()
+        scope.launch { client.ticks.collect { publishScreenmateTeslaNav() } }
+        scope.launch { client.stale.collect { publishScreenmateTeslaNav() } }
+    }
+
+    private fun stopScreenmateClient() {
+        screenmateClient?.stop()
+        screenmateClient = null
+        mutableScreenmateTeslaNav.value = ScreenmateTeslaNavState()
+    }
+
+    private fun publishScreenmateTeslaNav() {
+        val client = screenmateClient ?: return
+        val id = screenmateNavRouteActiveId
+        val fresh = client.isSignalFresh(id)
+        val value = client.latestInt(id)
+        mutableScreenmateTeslaNav.value = ScreenmateTeslaNavState(
+            available = fresh && value != null,
+            active = value.takeIf { fresh },
+        )
     }
 
     private fun observeRuntime() {
@@ -169,24 +200,16 @@ class NavigationForegroundService : Service() {
             }
         }
         scope.launch {
-            exporter.connectionState.collect { state ->
-                if (state != ExportConnectionState.CONNECTED) {
-                    commaStateReady = false
-                    lastTeslaNavActive = null
-                }
+            exporter.connectionState.collect {
                 updateNotification()
             }
         }
         scope.launch {
-            commaStateStore.state.collect { state ->
-                if (state.timestampMs == 0L || exporter.connectionState.value != ExportConnectionState.CONNECTED) return@collect
-                commaStateReady = true
-                handleTeslaNavigationActive(state.isTeslaNavActive)
-            }
+            screenmateTeslaNav.collect { applyScreenmateNavActive(it) }
         }
         scope.launch {
-            homeAssistantClient.navigationState.collect { state ->
-                handleHomeAssistantNavigation(state)
+            homeAssistantClient.navigationState.collect {
+                if (mutableTeslaSyncEnabled.value) tryStartTeslaNavigation()
             }
         }
         scope.launch {
@@ -201,12 +224,18 @@ class NavigationForegroundService : Service() {
         homeAssistantClient.start(BuildConfig.HOME_ASSISTANT_URL, BuildConfig.HOME_ASSISTANT_TOKEN)
     }
 
-    private fun handleTeslaNavigationActive(active: Boolean) {
-        if (!mutableTeslaSyncEnabled.value) return
-        if (!mutableTeslaNavActivePriority.value) {
-            lastTeslaNavActive = active
+    private fun applyScreenmateNavActive(state: ScreenmateTeslaNavState) {
+        if (!state.available || state.active == null) {
+            screenmateReady = false
+            lastTeslaNavActive = null
             return
         }
+        screenmateReady = true
+        handleTeslaNavigationActive(state.active == 1)
+    }
+
+    private fun handleTeslaNavigationActive(active: Boolean) {
+        if (!mutableTeslaSyncEnabled.value) return
         if (lastTeslaNavActive == active) {
             if (active) tryStartTeslaNavigation()
             return
@@ -221,49 +250,6 @@ class NavigationForegroundService : Service() {
         }
     }
 
-    private fun handleHomeAssistantNavigation(state: HomeAssistantNavigationState) {
-        if (!mutableTeslaSyncEnabled.value) return
-        if (mutableTeslaNavActivePriority.value) {
-            tryStartTeslaNavigation()
-            return
-        }
-        val active = state.navigationActive == true
-        if (lastHomeAssistantNavActive == active) {
-            if (active) tryStartTeslaNavigation()
-            return
-        }
-        lastHomeAssistantNavActive = active
-        if (active) {
-            failedTeslaDestination = null
-            handleTeslaRouteProgress(stateStore.state.value)
-            tryStartTeslaNavigation()
-        } else {
-            stopTeslaSyncedNavigation()
-        }
-    }
-
-    private fun applyNavigationSource() {
-        if (!mutableTeslaSyncEnabled.value) return
-        if (mutableTeslaNavActivePriority.value) {
-            lastHomeAssistantNavActive = null
-            if (lastTeslaNavActive == false) {
-                stopTeslaSyncedNavigation()
-            } else {
-                tryStartTeslaNavigation()
-            }
-        } else {
-            val haActive = homeAssistantClient.navigationState.value.navigationActive == true
-            lastHomeAssistantNavActive = haActive
-            if (haActive) {
-                failedTeslaDestination = null
-                handleTeslaRouteProgress(stateStore.state.value)
-                tryStartTeslaNavigation()
-            } else {
-                stopTeslaSyncedNavigation()
-            }
-        }
-    }
-
     private fun stopTeslaSyncedNavigation() {
         routeRequestDestination = null
         activeTeslaDestination = null
@@ -272,8 +258,7 @@ class NavigationForegroundService : Service() {
     }
 
     private fun teslaNavActiveGateSatisfied(): Boolean {
-        if (!mutableTeslaNavActivePriority.value) return true
-        return commaStateReady && lastTeslaNavActive == true
+        return screenmateReady && lastTeslaNavActive == true
     }
 
     private fun tryStartTeslaNavigation() {
@@ -325,9 +310,8 @@ class NavigationForegroundService : Service() {
     }
 
     private fun resetTeslaSyncTracking() {
-        commaStateReady = false
+        screenmateReady = false
         lastTeslaNavActive = null
-        lastHomeAssistantNavActive = null
         routeRequestDestination = null
         activeTeslaDestination = null
         failedTeslaDestination = null
@@ -413,7 +397,6 @@ class NavigationForegroundService : Service() {
         private const val NOTIFICATION_ID = 1001
         const val HA_PREFS = "home_assistant_sync"
         const val HA_SYNC_ENABLED = "enabled"
-        const val HA_TESLA_NAV_ACTIVE_PRIORITY = "is_tesla_nav_active_priority"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(
