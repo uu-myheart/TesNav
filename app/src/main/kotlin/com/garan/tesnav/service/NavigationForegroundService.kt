@@ -32,6 +32,7 @@ import com.garan.tesnav.homeassistant.TeslaNavigationDestination
 import com.garan.tesnav.model.GeoPoint
 import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.model.ScreenmateTeslaNavState
+import com.garan.tesnav.ui.NavigationOverlay
 import co.screenmate.can.privileged.PrivilegedBroadcastClient
 import co.screenmate.can.privileged.VendorSignals
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /** Keeps the navigation engine, state callbacks, and WebSocket alive in background. */
@@ -58,6 +60,9 @@ class NavigationForegroundService : Service() {
     lateinit var homeAssistantClient: HomeAssistantNavigationClient
         private set
     private lateinit var repository: NavigationRepository
+    private lateinit var navigationOverlay: NavigationOverlay
+    private val overlayEnabled = MutableStateFlow(false)
+    val navigationOverlayEnabled: StateFlow<Boolean> = overlayEnabled.asStateFlow()
 
     private val mutableTeslaSyncEnabled = MutableStateFlow(false)
     val teslaSyncEnabled: StateFlow<Boolean> = mutableTeslaSyncEnabled.asStateFlow()
@@ -95,6 +100,8 @@ class NavigationForegroundService : Service() {
         AMapLocationClient.updatePrivacyAgree(applicationContext, true)
 
         stateStore = NavigationStateStore()
+        navigationOverlay = NavigationOverlay(this)
+        overlayEnabled.value = overlayPreferences().getBoolean(NAVIGATION_OVERLAY_ENABLED, false)
         commaStateStore = CommaStateStore()
         homeAssistantClient = HomeAssistantNavigationClient()
         mutableTeslaSyncEnabled.value = preferences().getBoolean(HA_SYNC_ENABLED, false)
@@ -147,6 +154,11 @@ class NavigationForegroundService : Service() {
     fun stopNavigation() = repository.stopNavigation()
     fun currentPath(): AMapNaviPath? = repository.currentPath()
 
+    fun setNavigationOverlayEnabled(enabled: Boolean) {
+        overlayEnabled.value = enabled
+        overlayPreferences().edit().putBoolean(NAVIGATION_OVERLAY_ENABLED, enabled).apply()
+    }
+
     fun setTeslaSyncEnabled(enabled: Boolean) {
         if (mutableTeslaSyncEnabled.value == enabled) return
         mutableTeslaSyncEnabled.value = enabled
@@ -161,6 +173,7 @@ class NavigationForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        if (::navigationOverlay.isInitialized) navigationOverlay.hide()
         stopScreenmateClient()
         if (::homeAssistantClient.isInitialized) homeAssistantClient.release()
         if (::exporter.isInitialized) exporter.stop()
@@ -236,6 +249,11 @@ class NavigationForegroundService : Service() {
     }
 
     private fun observeRuntime() {
+        scope.launch {
+            combine(stateStore.state, overlayEnabled, NavigationOverlay.appVisible) { state, enabled, visible ->
+                state.takeIf { enabled && !visible }
+            }.collect(navigationOverlay::render)
+        }
         scope.launch {
             stateStore.state.collect { state ->
                 handleTeslaRouteProgress(state)
@@ -363,6 +381,8 @@ class NavigationForegroundService : Service() {
 
     private fun preferences() = getSharedPreferences(HA_PREFS, MODE_PRIVATE)
 
+    private fun overlayPreferences() = getSharedPreferences("navigation_overlay", MODE_PRIVATE)
+
     private fun updateNotification() {
         if (!::stateStore.isInitialized || !::exporter.isInitialized) return
         val content = "${stateStore.state.value.navigationMode.name} · Comma ${exporter.connectionState.value.name}"
@@ -439,6 +459,7 @@ class NavigationForegroundService : Service() {
         private const val ACTION_STOP_SERVICE = "com.garan.tesnav.action.STOP_RUNTIME"
         private const val CHANNEL_ID = "tesnav_navigation_runtime"
         private const val NOTIFICATION_ID = 1001
+        private const val NAVIGATION_OVERLAY_ENABLED = "enabled"
         const val HA_PREFS = "home_assistant_sync"
         const val HA_SYNC_ENABLED = "enabled"
 

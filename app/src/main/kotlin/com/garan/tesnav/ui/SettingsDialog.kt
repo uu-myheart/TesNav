@@ -1,11 +1,15 @@
 package com.garan.tesnav.ui
 
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import com.amap.api.navi.model.AMapNaviPath
 import com.garan.tesnav.model.GeoPoint
 import com.garan.tesnav.model.ScreenmateTeslaNavState
@@ -78,6 +83,15 @@ class SettingsDialog(
             textSize = 17f
             isChecked = routeOverviewPreferences.getBoolean(SHOW_ROUTE_OVERVIEW, true)
         }
+        @Suppress("DEPRECATION")
+        val navigationOverlayToggle = Switch(context).apply {
+            text = "跨应用导航悬浮窗"
+            textSize = 17f
+            isChecked = service.navigationOverlayEnabled.value
+        }
+        val navigationOverlayHint = bodyText("切到其他应用时，按 C3 样式显示下一转、车道和测速相机。首次开启需在系统设置里允许 TesNav 显示在其他应用上层。").apply {
+            textSize = 14f
+        }
         val routeOverviewTitle = bodyText("路线全览统计").apply {
             textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
@@ -138,6 +152,8 @@ class SettingsDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(20))
             addView(syncToggle, matchWidthParams())
+            addView(navigationOverlayToggle, matchWidthParams(dp(12)))
+            addView(navigationOverlayHint, matchWidthParams(dp(4)))
             addView(webSocketText, matchWidthParams(dp(12)))
             addView(screenmateTeslaNavText, matchWidthParams(dp(6)))
             addView(webSocketErrorText, matchWidthParams(dp(6)))
@@ -166,6 +182,17 @@ class SettingsDialog(
 
         syncToggle.setOnCheckedChangeListener { _, enabled ->
             if (!applyingSyncToggle) service.setTeslaSyncEnabled(enabled)
+        }
+        navigationOverlayToggle.setOnCheckedChangeListener { _, enabled ->
+            if (enabled && !Settings.canDrawOverlays(context)) {
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                try {
+                    context.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "请在系统设置中开启 TesNav 的悬浮窗权限", Toast.LENGTH_LONG).show()
+                }
+            }
+            service.setNavigationOverlayEnabled(enabled)
         }
         routeOverviewToggle.setOnCheckedChangeListener { _, enabled ->
             routeOverviewPreferences.edit().putBoolean(SHOW_ROUTE_OVERVIEW, enabled).apply()

@@ -1,0 +1,399 @@
+{
+  "cell": 128,
+  "cols": 8,
+  "rows": 9,
+  "width": 1024,
+  "height": 1152,
+  "icons": {
+    "lane opposite slight turn or slight turn using slight turn": {
+      "x": 0,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or slight turn": {
+      "x": 128,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or straight or slight turn using slight turn": {
+      "x": 256,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or straight or slight turn using straight": {
+      "x": 384,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or straight or slight turn": {
+      "x": 512,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or straight or turn using straight": {
+      "x": 640,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or straight or turn using turn": {
+      "x": 768,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or straight or turn": {
+      "x": 896,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or turn using turn": {
+      "x": 0,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite slight turn or turn": {
+      "x": 128,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or slight turn using slight turn": {
+      "x": 256,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or slight turn": {
+      "x": 384,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or straight or slight turn using slight turn": {
+      "x": 512,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or straight or slight turn using straight": {
+      "x": 640,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or straight or slight turn": {
+      "x": 768,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or straight or turn using straight": {
+      "x": 896,
+      "y": 128,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or straight or turn using turn": {
+      "x": 0,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or straight or turn": {
+      "x": 128,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or turn using turn": {
+      "x": 256,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane opposite turn or turn": {
+      "x": 384,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane sharp turn using sharp turn": {
+      "x": 512,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane sharp turn": {
+      "x": 640,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or sharp turn using sharp turn": {
+      "x": 768,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or sharp turn using slight turn": {
+      "x": 896,
+      "y": 256,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or sharp turn": {
+      "x": 0,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or turn using slight turn": {
+      "x": 128,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or turn using turn": {
+      "x": 256,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or turn": {
+      "x": 384,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or uturn using slight turn": {
+      "x": 512,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or uturn using uturn": {
+      "x": 640,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn or uturn": {
+      "x": 768,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn using slight turn": {
+      "x": 896,
+      "y": 384,
+      "w": 128,
+      "h": 128
+    },
+    "lane slight turn": {
+      "x": 0,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or sharp turn using sharp turn": {
+      "x": 128,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or sharp turn using straight": {
+      "x": 256,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or sharp turn": {
+      "x": 384,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn or turn using slight turn": {
+      "x": 512,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn or turn using straight": {
+      "x": 640,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn or turn using turn": {
+      "x": 768,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn or turn": {
+      "x": 896,
+      "y": 512,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn using slight turn": {
+      "x": 0,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn using straight": {
+      "x": 128,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or slight turn": {
+      "x": 256,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn or uturn using straight": {
+      "x": 384,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn or uturn using turn": {
+      "x": 512,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn or uturn using uturn": {
+      "x": 640,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn or uturn": {
+      "x": 768,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn using straight": {
+      "x": 896,
+      "y": 640,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn using turn": {
+      "x": 0,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or turn": {
+      "x": 128,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or uturn using straight": {
+      "x": 256,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or uturn using uturn": {
+      "x": 384,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight or uturn": {
+      "x": 512,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight using straight": {
+      "x": 640,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane straight": {
+      "x": 768,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn or sharp turn using sharp turn": {
+      "x": 896,
+      "y": 768,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn or sharp turn using turn": {
+      "x": 0,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn or sharp turn": {
+      "x": 128,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn or uturn using turn": {
+      "x": 256,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn or uturn using uturn": {
+      "x": 384,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn or uturn": {
+      "x": 512,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn using turn": {
+      "x": 640,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane turn": {
+      "x": 768,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane uturn using uturn": {
+      "x": 896,
+      "y": 896,
+      "w": 128,
+      "h": 128
+    },
+    "lane uturn": {
+      "x": 0,
+      "y": 1024,
+      "w": 128,
+      "h": 128
+    }
+  }
+}

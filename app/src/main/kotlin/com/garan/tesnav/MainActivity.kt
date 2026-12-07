@@ -33,6 +33,7 @@ import com.amap.api.maps.model.MyLocationStyle
 import com.garan.tesnav.model.NavigationMode
 import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.service.NavigationForegroundService
+import com.garan.tesnav.ui.NavigationOverlay
 import com.garan.tesnav.ui.NavigationStateDialog
 import com.garan.tesnav.ui.SettingsDialog
 import kotlinx.coroutines.CoroutineScope
@@ -308,6 +309,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        NavigationOverlay.onActivityStarted()
         bindRuntimeService()
     }
 
@@ -326,6 +328,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        NavigationOverlay.onActivityStopped()
         cancelRuntimeObservation()
         if (bindRequested) unbindService(runtimeConnection)
         runtimeService = null
