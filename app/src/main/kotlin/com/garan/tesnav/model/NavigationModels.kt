@@ -58,4 +58,6 @@ data class NavigationState(
     val gpsSignalWeak: Boolean = false,
     val errorMessage: String? = null,
     val startedFromTeslaSync: Boolean = false,
+    val accFollowDistanceSetting: Int? = null,
+    val swcLeftScrollTicks: Int? = null,
 )

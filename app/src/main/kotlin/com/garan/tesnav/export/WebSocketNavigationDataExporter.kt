@@ -6,7 +6,9 @@ import com.garan.tesnav.model.GeoPoint
 import com.garan.tesnav.util.RouteGeometrySimplifier
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,10 @@ data class RouteWireEnvelope(
     val route: RouteWireData,
 )
 
+data class TrafficLightCaptureEnvelope(
+    @SerializedName("traffic_light_capture") val trafficLightCapture: Boolean = true,
+)
+
 data class RouteWireData(
     val revision: Long,
     val available: Boolean,
@@ -55,7 +61,7 @@ private data class CommaWireData(
     val isTeslaNavActive: Boolean,
 )
 
-/** Persistent WebSocket transport that publishes the newest snapshot every 200 ms. */
+/** Persistent WebSocket transport that publishes the newest snapshot every 100 ms. */
 class WebSocketNavigationDataExporter(
     private val config: ExportConfig,
     private val stateProvider: () -> NavigationState?,
@@ -76,7 +82,10 @@ class WebSocketNavigationDataExporter(
 
     @Volatile private var running = false
     @Volatile private var socket: WebSocket? = null
+    @Volatile private var captureSocket: WebSocket? = null
+    private val captureConnected = AtomicBoolean(false)
     private var reconnectJob: Job? = null
+    private var captureReconnectJob: Job? = null
     private var publisherJob: Job? = null
     private val routeRevision = AtomicLong(0L)
     @Volatile private var latestRouteEnvelope: RouteWireEnvelope? = null
@@ -85,16 +94,22 @@ class WebSocketNavigationDataExporter(
         if (!config.enabled || config.webSocketUrl.isBlank() || running) return
         running = true
         connect()
+        connectCapture()
     }
 
     override fun stop() {
         running = false
         reconnectJob?.cancel()
         reconnectJob = null
+        captureReconnectJob?.cancel()
+        captureReconnectJob = null
         publisherJob?.cancel()
         publisherJob = null
         socket?.close(1000, "service stopped")
         socket = null
+        captureSocket?.close(1000, "service stopped")
+        captureSocket = null
+        captureConnected.set(false)
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
@@ -198,6 +213,73 @@ class WebSocketNavigationDataExporter(
         latestRouteEnvelope?.let(::sendRoute)
     }
 
+    fun sendTrafficLightCapture() {
+        sendTrafficLightCaptureNow()
+    }
+
+    @Synchronized
+    private fun sendTrafficLightCaptureNow() {
+        if (!captureConnected.get()) return
+        val sent = captureSocket?.send(gson.toJson(TrafficLightCaptureEnvelope())) == true
+        if (!sent) {
+            captureConnected.set(false)
+            if (running) scheduleCaptureReconnect()
+        }
+    }
+
+    @Synchronized
+    private fun connectCapture() {
+        if (!running) return
+        val url = captureWebSocketUrl()
+        if (url.isEmpty()) return
+        val request = Request.Builder().url(url).build()
+        captureSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                captureSocket = webSocket
+                captureConnected.set(true)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                onCaptureClosed(webSocket)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                onCaptureClosed(webSocket)
+            }
+        })
+    }
+
+    @Synchronized
+    private fun onCaptureClosed(webSocket: WebSocket) {
+        val wasCurrent = captureSocket === webSocket
+        if (wasCurrent) {
+            captureSocket = null
+            captureConnected.set(false)
+        }
+        if (running && wasCurrent) scheduleCaptureReconnect()
+    }
+
+    private fun scheduleCaptureReconnect() {
+        if (captureReconnectJob?.isActive == true || !running) return
+        captureReconnectJob = scope.launch {
+            var waitMs = 1_000L
+            while (isActive && running && !captureConnected.get()) {
+                delay(waitMs)
+                connectCapture()
+                delay(1_000L)
+                waitMs = (waitMs * 2).coerceAtMost(10_000L)
+            }
+        }
+    }
+
+    private fun captureWebSocketUrl(): String {
+        return runCatching {
+            val uri = URI(config.webSocketUrl)
+            val host = uri.host ?: return ""
+            URI(uri.scheme ?: "ws", null, host, 7767, "/", null, null).toString()
+        }.getOrDefault("")
+    }
+
     @Synchronized
     private fun sendRoute(envelope: RouteWireEnvelope) {
         if (mutableConnectionState.value != ExportConnectionState.CONNECTED) return
@@ -210,7 +292,7 @@ class WebSocketNavigationDataExporter(
     private fun startFixedRatePublisher() {
         publisherJob?.cancel()
         publisherJob = scope.launch {
-            val interval = config.intervalMs.coerceAtLeast(200L)
+            val interval = config.intervalMs.coerceAtLeast(100L)
             while (isActive && running) {
                 delay(interval)
                 if (mutableConnectionState.value == ExportConnectionState.CONNECTED) sendLatestSnapshot()

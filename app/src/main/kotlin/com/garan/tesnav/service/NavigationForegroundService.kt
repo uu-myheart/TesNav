@@ -12,6 +12,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.amap.api.location.AMapLocationClient
@@ -65,8 +66,14 @@ class NavigationForegroundService : Service() {
     private var screenmateClient: PrivilegedBroadcastClient? = null
     private val screenmateNavRouteActiveId: Int =
         VendorSignals["UI_NAV_ROUTE_ACTIVE"]?.propertyId ?: 0x21400306
+    private val screenmateFollowDistanceId: Int =
+        VendorSignals["UI_ACC_FOLLOW_DISTANCE_SETTING"]?.propertyId ?: 0x21400526
+    private val screenmateLeftScrollTicksId: Int =
+        VendorSignals["VCLEFT_SWC_LEFT_SCROLL_TICKS"]?.propertyId ?: 0x21400474
 
     private var screenmateReady = false
+    private var lastScrollTicks: Int? = null
+    private var scrollDownAtElapsed: Long? = null
     private var lastTeslaNavActive: Boolean? = null
     private var routeRequestDestination: TeslaNavigationDestination? = null
     private var activeTeslaDestination: TeslaNavigationDestination? = null
@@ -166,7 +173,11 @@ class NavigationForegroundService : Service() {
     private fun startScreenmateClient() {
         val client = PrivilegedBroadcastClient(
             applicationContext,
-            requestedSignals = intArrayOf(screenmateNavRouteActiveId),
+            requestedSignals = intArrayOf(
+                screenmateNavRouteActiveId,
+                screenmateFollowDistanceId,
+                screenmateLeftScrollTicksId,
+            ),
         )
         screenmateClient = client
         client.start()
@@ -178,17 +189,50 @@ class NavigationForegroundService : Service() {
         screenmateClient?.stop()
         screenmateClient = null
         mutableScreenmateTeslaNav.value = ScreenmateTeslaNavState()
+        if (::stateStore.isInitialized) {
+            stateStore.update { copy(accFollowDistanceSetting = null, swcLeftScrollTicks = null) }
+        }
+        lastScrollTicks = null
+        scrollDownAtElapsed = null
     }
 
     private fun publishScreenmateTeslaNav() {
         val client = screenmateClient ?: return
-        val id = screenmateNavRouteActiveId
-        val fresh = client.isSignalFresh(id)
-        val value = client.latestInt(id)
+        val navId = screenmateNavRouteActiveId
+        val navFresh = client.isSignalFresh(navId)
+        val navValue = client.latestInt(navId)
         mutableScreenmateTeslaNav.value = ScreenmateTeslaNavState(
-            available = fresh && value != null,
-            active = value.takeIf { fresh },
+            available = navFresh && navValue != null,
+            active = navValue.takeIf { navFresh },
         )
+        val followFresh = client.isSignalFresh(screenmateFollowDistanceId)
+        val followValue = client.latestInt(screenmateFollowDistanceId)?.takeIf { followFresh }
+        val scrollFresh = client.isSignalFresh(screenmateLeftScrollTicksId)
+        val scrollValue = client.latestInt(screenmateLeftScrollTicksId)?.takeIf { scrollFresh }
+        if (!::stateStore.isInitialized) return
+        val current = stateStore.state.value
+        if (current.accFollowDistanceSetting != followValue || current.swcLeftScrollTicks != scrollValue) {
+            stateStore.update {
+                copy(accFollowDistanceSetting = followValue, swcLeftScrollTicks = scrollValue)
+            }
+        }
+        noteLeftScroll(scrollValue)
+    }
+
+    private fun noteLeftScroll(scrollValue: Int?) {
+        if (scrollValue == null || scrollValue == lastScrollTicks) return
+        lastScrollTicks = scrollValue
+        val now = SystemClock.elapsedRealtime()
+        if (scrollValue == 63) {
+            scrollDownAtElapsed = now
+            return
+        }
+        if (scrollValue != 1) return
+        val downAt = scrollDownAtElapsed
+        scrollDownAtElapsed = null
+        if (downAt != null && now - downAt < 800L && ::exporter.isInitialized) {
+            exporter.sendTrafficLightCapture()
+        }
     }
 
     private fun observeRuntime() {
