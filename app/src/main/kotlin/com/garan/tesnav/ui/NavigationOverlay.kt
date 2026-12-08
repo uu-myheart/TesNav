@@ -36,12 +36,13 @@ internal class NavigationOverlay(private val context: Context) {
             else -> EMPTY_NAVIGATION
         }
         val statusLines = c3State.displayLines()
-        if (frame.isEmpty && statusLines.isEmpty()) {
+        val mppSpeedLimit = c3State.mppSpeedLimit?.takeIf { it in 1..155 }
+        if (frame.isEmpty && statusLines.isEmpty() && mppSpeedLimit == null && !c3State.openpilotEnabled && c3State.cpuMaxTempC == null) {
             hide()
             return
         }
         panel?.let {
-            it.render(frame, statusLines)
+            it.render(frame, statusLines, mppSpeedLimit, c3State.openpilotEnabled, c3State.cpuMaxTempC)
             return
         }
         val display = context.getSystemService(DisplayManager::class.java)
@@ -54,7 +55,7 @@ internal class NavigationOverlay(private val context: Context) {
                 displayContext
             }
             val newPanel = Panel(windowContext)
-            newPanel.render(frame, statusLines)
+            newPanel.render(frame, statusLines, mppSpeedLimit, c3State.openpilotEnabled, c3State.cpuMaxTempC)
             newPanel.attach()
             panel = newPanel
         } catch (error: WindowManager.BadTokenException) {
@@ -87,7 +88,7 @@ internal class NavigationOverlay(private val context: Context) {
             gravity = Gravity.TOP or Gravity.RIGHT
             x = dp(position.getFloat("right_dp", 16f))
             y = dp(position.getFloat("top_dp", 12f))
-            alpha = 0.8f
+            alpha = 0.7f
             title = "TesNav Navigation Overlay"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 setFitInsetsTypes(overlayInsets())
@@ -121,7 +122,8 @@ internal class NavigationOverlay(private val context: Context) {
             windowManager.removeViewImmediate(root)
         }
 
-        fun render(frame: C3NavigationGuidance.Frame, statusLines: List<String>) = root.render(frame, statusLines)
+        fun render(frame: C3NavigationGuidance.Frame, statusLines: List<String>, mppSpeedLimit: Int?, openpilotEnabled: Boolean, cpuMaxTempC: Int?) =
+            root.render(frame, statusLines, mppSpeedLimit, openpilotEnabled, cpuMaxTempC)
 
         private fun handleTouch(event: MotionEvent): Boolean {
             when (event.actionMasked) {

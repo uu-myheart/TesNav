@@ -27,7 +27,11 @@ internal class C3NavigationHudView(context: Context) : View(context) {
 
     private var frame = C3NavigationGuidance.Frame(null, emptyList(), null)
     private var statusLines = emptyList<String>()
+    private var mppSpeedLimit: Int? = null
+    private var openpilotEnabled = false
+    private var cpuMaxTempC: Int? = null
     private var statusTop = 0f
+    private var temperatureTop = 0f
     private val statusTextSize = 16f
     private val statusLineHeight = 22f
     private val inset = 12f
@@ -38,22 +42,28 @@ internal class C3NavigationHudView(context: Context) : View(context) {
     private val laneHeight = 37.5f
     private val laneTop = 69f
     private var cameraCenter = 0f
+    private var mppCenter = 0f
     private var turnIconLeft = 0f
     private var contentWidth = 0f
     private var contentHeight = 0f
+    private val cardBackground = GradientDrawable().apply {
+        setColor(Color.rgb(16, 24, 35))
+        cornerRadius = inset * density
+    }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        background = GradientDrawable().apply {
-            setColor(Color.rgb(16, 24, 35))
-            cornerRadius = inset * density
-        }
+        background = cardBackground
     }
 
-    fun render(newFrame: C3NavigationGuidance.Frame, newStatusLines: List<String>) {
-        if (frame == newFrame && statusLines == newStatusLines) return
+    fun render(newFrame: C3NavigationGuidance.Frame, newStatusLines: List<String>, newMppSpeedLimit: Int?, newOpenpilotEnabled: Boolean, newCpuMaxTempC: Int?) {
+        if (frame == newFrame && statusLines == newStatusLines && mppSpeedLimit == newMppSpeedLimit && openpilotEnabled == newOpenpilotEnabled && cpuMaxTempC == newCpuMaxTempC) return
         frame = newFrame
         statusLines = newStatusLines
+        mppSpeedLimit = newMppSpeedLimit
+        openpilotEnabled = newOpenpilotEnabled
+        cpuMaxTempC = newCpuMaxTempC
+        cardBackground.setStroke(ceil(density).toInt() * 2, if (openpilotEnabled) Color.argb(175, 66, 149, 211) else Color.TRANSPARENT)
 
         val turnWidth = frame.turn?.let {
             turnIconLeft = measure(it.distance, 25.75f) + 13f
@@ -64,17 +74,26 @@ internal class C3NavigationHudView(context: Context) : View(context) {
             cameraCenter = maxOf(halfWidth, turnWidth + if (frame.turn == null) 0f else 12f + signRadius)
             cameraCenter + halfWidth
         } ?: 0f
+        val mppWidth = mppSpeedLimit?.let {
+            mppCenter = if (frame.camera != null) cameraWidth + 12f + signRadius
+                        else maxOf(signRadius, turnWidth + (if (frame.turn == null) 0f else 12f) + signRadius)
+            mppCenter + signRadius
+        } ?: 0f
         val statusWidth = statusLines.maxOfOrNull { measure(it, statusTextSize) } ?: 0f
-        contentWidth = maxOf(turnWidth, cameraWidth, frame.lanes.size * laneSlot, statusWidth)
+        val temperatureWidth = cpuMaxTempC?.let { measure("$it°C", 13f) } ?: 0f
+        contentWidth = maxOf(turnWidth, cameraWidth, mppWidth, frame.lanes.size * laneSlot, statusWidth, temperatureWidth, if (openpilotEnabled) 36f else 0f)
         val header = when {
             frame.camera != null -> 66f
             frame.turn != null -> iconHeight
+            mppSpeedLimit != null -> signRadius * 2
             else -> 0f
         }
         val navigationHeight = if (frame.lanes.isEmpty()) header else (if (header == 0f) 0f else laneTop) + laneHeight
         val statusHeight = statusLines.size * statusLineHeight
         statusTop = navigationHeight + if (statusHeight > 0f && navigationHeight > 0f) 8f else 0f
-        contentHeight = statusTop + statusHeight
+        val mainHeight = maxOf(statusTop + statusHeight, if (openpilotEnabled) 18f else 0f)
+        temperatureTop = mainHeight + if (cpuMaxTempC != null && mainHeight > 0f) 4f else 0f
+        contentHeight = temperatureTop + if (cpuMaxTempC != null) 18f else mainHeight
         requestLayout()
         invalidate()
     }
@@ -98,7 +117,8 @@ internal class C3NavigationHudView(context: Context) : View(context) {
             atlas.draw(canvas, it.icon, RectF(turnIconLeft, 0f, turnIconLeft + iconWidth, iconHeight))
         }
         frame.camera?.let { drawCamera(canvas, it) }
-        val top = if (frame.turn == null && frame.camera == null) 0f else laneTop
+        mppSpeedLimit?.let { drawMppLimit(canvas, it) }
+        val top = if (frame.turn == null && frame.camera == null && mppSpeedLimit == null) 0f else laneTop
         frame.lanes.forEachIndexed { index, icon ->
             val left = index * laneSlot + 2f
             atlas.draw(canvas, icon, RectF(left, top, left + laneSlot - 4f, top + laneHeight))
@@ -109,6 +129,10 @@ internal class C3NavigationHudView(context: Context) : View(context) {
                 val centerY = statusTop + (index + 0.5f) * statusLineHeight
                 canvas.drawText(line, 0f, baseline(centerY), text)
             }
+        }
+        cpuMaxTempC?.let {
+            configureText(13f, Color.WHITE, Paint.Align.RIGHT)
+            canvas.drawText("$it°C", contentWidth, baseline(temperatureTop + 9f), text)
         }
         canvas.restore()
     }
@@ -122,6 +146,16 @@ internal class C3NavigationHudView(context: Context) : View(context) {
         drawCentered(canvas, limit, if (limit.length >= 3) 15.5f else 18.5f, signRadius, Color.BLACK)
         drawCentered(canvas, camera.distance, 15f, 45f, Color.WHITE)
         drawCentered(canvas, camera.label, 10f, 58.5f, Color.WHITE)
+    }
+
+    private fun drawMppLimit(canvas: Canvas, limit: Int) {
+        shape.color = Color.rgb(235, 32, 32)
+        canvas.drawCircle(mppCenter, signRadius, signRadius, shape)
+        shape.color = Color.WHITE
+        canvas.drawCircle(mppCenter, signRadius, signRadius * 0.72f, shape)
+        val value = limit.toString()
+        configureText(if (value.length >= 3) 15.5f else 18.5f, Color.BLACK, Paint.Align.CENTER)
+        canvas.drawText(value, mppCenter, baseline(signRadius), text)
     }
 
     private fun drawCentered(canvas: Canvas, value: String, size: Float, centerY: Float, color: Int) {
