@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -85,13 +86,38 @@ class SettingsDialog(
         }
         @Suppress("DEPRECATION")
         val navigationOverlayToggle = Switch(context).apply {
-            text = "跨应用导航悬浮窗"
+            text = "导航悬浮窗"
             textSize = 17f
             isChecked = service.navigationOverlayEnabled.value
         }
-        val navigationOverlayHint = bodyText("切到其他应用时，按 C3 样式显示下一转、车道和测速相机。首次开启需在系统设置里允许 TesNav 显示在其他应用上层。").apply {
+        val navigationOverlayHint = bodyText("在 TesNav 和其他应用中显示相同内容。首次开启需在系统设置里允许 TesNav 显示在其他应用上层。").apply {
             textSize = 14f
         }
+        @Suppress("DEPRECATION")
+        val c3HudToggle = Switch(context).apply {
+            text = "显示 C3 状态"
+            textSize = 17f
+            isChecked = service.c3HudDisplayEnabled.value
+        }
+        @Suppress("DEPRECATION")
+        val fakeC3StateToggle = Switch(context).apply {
+            text = "fake c3 state"
+            textSize = 17f
+            isChecked = service.fakeC3StateEnabled.value
+            isEnabled = c3HudToggle.isChecked
+        }
+        val supportsPip = context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        @Suppress("DEPRECATION")
+        val navigationPipToggle = Switch(context).apply {
+            text = "导航地图全览画中画"
+            textSize = 17f
+            isEnabled = supportsPip
+            isChecked = supportsPip && service.navigationPipEnabled.value
+        }
+        val navigationPipHint = bodyText(
+            if (supportsPip) "开始导航后，返回桌面或切换应用时以画中画显示整条路线。"
+            else "此设备的系统未启用画中画。",
+        ).apply { textSize = 14f }
         val routeOverviewTitle = bodyText("路线全览统计").apply {
             textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
@@ -154,6 +180,10 @@ class SettingsDialog(
             addView(syncToggle, matchWidthParams())
             addView(navigationOverlayToggle, matchWidthParams(dp(12)))
             addView(navigationOverlayHint, matchWidthParams(dp(4)))
+            addView(c3HudToggle, matchWidthParams(dp(12)))
+            addView(fakeC3StateToggle, matchWidthParams(dp(4)))
+            addView(navigationPipToggle, matchWidthParams(dp(12)))
+            addView(navigationPipHint, matchWidthParams(dp(4)))
             addView(webSocketText, matchWidthParams(dp(12)))
             addView(screenmateTeslaNavText, matchWidthParams(dp(6)))
             addView(webSocketErrorText, matchWidthParams(dp(6)))
@@ -194,6 +224,12 @@ class SettingsDialog(
             }
             service.setNavigationOverlayEnabled(enabled)
         }
+        navigationPipToggle.setOnCheckedChangeListener { _, enabled -> service.setNavigationPipEnabled(enabled) }
+        c3HudToggle.setOnCheckedChangeListener { _, enabled ->
+            service.setC3HudDisplayEnabled(enabled)
+            fakeC3StateToggle.isEnabled = enabled
+        }
+        fakeC3StateToggle.setOnCheckedChangeListener { _, enabled -> service.setFakeC3StateEnabled(enabled) }
         routeOverviewToggle.setOnCheckedChangeListener { _, enabled ->
             routeOverviewPreferences.edit().putBoolean(SHOW_ROUTE_OVERVIEW, enabled).apply()
             routeOverviewBlock.visibility = if (enabled) View.VISIBLE else View.GONE

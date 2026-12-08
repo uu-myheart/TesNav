@@ -1,8 +1,10 @@
 package com.garan.tesnav.export
 
-import com.garan.tesnav.model.NavigationState
+import android.os.SystemClock
+import com.garan.tesnav.model.C3HudState
 import com.garan.tesnav.model.CommaState
 import com.garan.tesnav.model.GeoPoint
+import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.util.RouteGeometrySimplifier
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
@@ -18,6 +20,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -52,8 +55,10 @@ data class RouteWireData(
 
 private data class CommaWireEnvelope(
     val schemaVersion: Int,
+    val type: String?,
     val timestampMs: Long,
     val data: CommaWireData?,
+    val hud: C3HudState?,
 )
 
 private data class CommaWireData(
@@ -61,7 +66,10 @@ private data class CommaWireData(
     val isTeslaNavActive: Boolean,
 )
 
-/** Persistent WebSocket transport that publishes the newest snapshot every 100 ms. */
+/** Local receipt time is monotonic and does not require synchronized clocks. */
+data class ReceivedC3HudState(val state: C3HudState, val receivedAtMs: Long)
+
+/** Persistent WebSocket transport for navigation uploads and C3 HUD snapshots. */
 class WebSocketNavigationDataExporter(
     private val config: ExportConfig,
     private val stateProvider: () -> NavigationState?,
@@ -71,6 +79,8 @@ class WebSocketNavigationDataExporter(
     override val connectionState: StateFlow<ExportConnectionState> = mutableConnectionState
     private val mutableLastError = MutableStateFlow<String?>(null)
     override val lastError: StateFlow<String?> = mutableLastError
+    private val mutableC3HudState = MutableStateFlow<ReceivedC3HudState?>(null)
+    val c3HudState: StateFlow<ReceivedC3HudState?> = mutableC3HudState.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gson = Gson()
@@ -107,6 +117,7 @@ class WebSocketNavigationDataExporter(
         publisherJob = null
         socket?.close(1000, "service stopped")
         socket = null
+        mutableC3HudState.value = null
         captureSocket?.close(1000, "service stopped")
         captureSocket = null
         captureConnected.set(false)
@@ -125,6 +136,7 @@ class WebSocketNavigationDataExporter(
         }.build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                mutableC3HudState.value = null
                 socket = webSocket
                 mutableConnectionState.value = ExportConnectionState.CONNECTED
                 mutableLastError.value = null
@@ -134,10 +146,16 @@ class WebSocketNavigationDataExporter(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket || !running) return
                 val envelope = runCatching {
                     gson.fromJson(text, CommaWireEnvelope::class.java)
                 }.getOrNull() ?: return
                 if (envelope.schemaVersion != 1) return
+                if (envelope.type == "commaHud") {
+                    val hud = envelope.hud ?: return
+                    mutableC3HudState.value = ReceivedC3HudState(hud, SystemClock.elapsedRealtime())
+                    return
+                }
                 val data = envelope.data ?: return
                 onCommaState(
                     CommaState(
@@ -149,13 +167,19 @@ class WebSocketNavigationDataExporter(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 val wasCurrent = socket === webSocket
-                if (wasCurrent) socket = null
+                if (wasCurrent) {
+                    socket = null
+                    mutableC3HudState.value = null
+                }
                 if (running && wasCurrent) scheduleReconnect("连接已关闭：$code $reason")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val wasCurrent = socket === webSocket
-                if (wasCurrent) socket = null
+                if (wasCurrent) {
+                    socket = null
+                    mutableC3HudState.value = null
+                }
                 if (running && wasCurrent) scheduleReconnect(t.message ?: t.javaClass.simpleName)
             }
         })

@@ -29,6 +29,7 @@ import com.garan.tesnav.export.WebSocketNavigationDataExporter
 import com.garan.tesnav.homeassistant.HomeAssistantConnectionState
 import com.garan.tesnav.homeassistant.HomeAssistantNavigationClient
 import com.garan.tesnav.homeassistant.TeslaNavigationDestination
+import com.garan.tesnav.model.C3HudState
 import com.garan.tesnav.model.GeoPoint
 import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.model.ScreenmateTeslaNavState
@@ -37,13 +38,20 @@ import co.screenmate.can.privileged.PrivilegedBroadcastClient
 import co.screenmate.can.privileged.VendorSignals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 /** Keeps the navigation engine, state callbacks, and WebSocket alive in background. */
 class NavigationForegroundService : Service() {
@@ -63,6 +71,12 @@ class NavigationForegroundService : Service() {
     private lateinit var navigationOverlay: NavigationOverlay
     private val overlayEnabled = MutableStateFlow(false)
     val navigationOverlayEnabled: StateFlow<Boolean> = overlayEnabled.asStateFlow()
+    private val pipEnabled = MutableStateFlow(false)
+    val navigationPipEnabled: StateFlow<Boolean> = pipEnabled.asStateFlow()
+    private val c3HudEnabled = MutableStateFlow(false)
+    val c3HudDisplayEnabled: StateFlow<Boolean> = c3HudEnabled.asStateFlow()
+    private val fakeC3HudEnabled = MutableStateFlow(false)
+    val fakeC3StateEnabled: StateFlow<Boolean> = fakeC3HudEnabled.asStateFlow()
 
     private val mutableTeslaSyncEnabled = MutableStateFlow(false)
     val teslaSyncEnabled: StateFlow<Boolean> = mutableTeslaSyncEnabled.asStateFlow()
@@ -102,6 +116,9 @@ class NavigationForegroundService : Service() {
         stateStore = NavigationStateStore()
         navigationOverlay = NavigationOverlay(this)
         overlayEnabled.value = overlayPreferences().getBoolean(NAVIGATION_OVERLAY_ENABLED, false)
+        pipEnabled.value = overlayPreferences().getBoolean(NAVIGATION_PIP_ENABLED, false)
+        c3HudEnabled.value = overlayPreferences().getBoolean(C3_HUD_ENABLED, false)
+        fakeC3HudEnabled.value = overlayPreferences().getBoolean(FAKE_C3_HUD_ENABLED, false)
         commaStateStore = CommaStateStore()
         homeAssistantClient = HomeAssistantNavigationClient()
         mutableTeslaSyncEnabled.value = preferences().getBoolean(HA_SYNC_ENABLED, false)
@@ -157,6 +174,21 @@ class NavigationForegroundService : Service() {
     fun setNavigationOverlayEnabled(enabled: Boolean) {
         overlayEnabled.value = enabled
         overlayPreferences().edit().putBoolean(NAVIGATION_OVERLAY_ENABLED, enabled).apply()
+    }
+
+    fun setNavigationPipEnabled(enabled: Boolean) {
+        overlayPreferences().edit().putBoolean(NAVIGATION_PIP_ENABLED, enabled).apply()
+        pipEnabled.value = enabled
+    }
+
+    fun setC3HudDisplayEnabled(enabled: Boolean) {
+        overlayPreferences().edit().putBoolean(C3_HUD_ENABLED, enabled).apply()
+        c3HudEnabled.value = enabled
+    }
+
+    fun setFakeC3StateEnabled(enabled: Boolean) {
+        overlayPreferences().edit().putBoolean(FAKE_C3_HUD_ENABLED, enabled).apply()
+        fakeC3HudEnabled.value = enabled
     }
 
     fun setTeslaSyncEnabled(enabled: Boolean) {
@@ -248,11 +280,34 @@ class NavigationForegroundService : Service() {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeRuntime() {
         scope.launch {
-            combine(stateStore.state, overlayEnabled, NavigationOverlay.appVisible) { state, enabled, visible ->
-                state.takeIf { enabled && !visible }
-            }.collect(navigationOverlay::render)
+            val c3States = combine(overlayEnabled, c3HudEnabled, fakeC3HudEnabled) { overlay, enabled, fake ->
+                if (overlay && enabled) fake else null
+            }.flatMapLatest { fake ->
+                when (fake) {
+                    null -> flowOf(C3HudState())
+                    true -> simulatedC3States()
+                    false -> exporter.c3HudState.transformLatest { snapshot ->
+                        if (snapshot != null) {
+                            // Clear stalled snapshots even when the socket has not reported a disconnect.
+                            val remainingMs = C3_HUD_MAX_AGE_MS - (SystemClock.elapsedRealtime() - snapshot.receivedAtMs)
+                            if (remainingMs > 0) {
+                                emit(snapshot.state)
+                                delay(remainingMs)
+                            }
+                        }
+                        emit(C3HudState())
+                    }
+                }
+            }
+            combine(stateStore.state, overlayEnabled, c3States) { state, enabled, c3 ->
+                if (enabled) state to c3 else null
+            }.collect { content ->
+                if (content == null) navigationOverlay.hide()
+                else navigationOverlay.render(content.first, content.second)
+            }
         }
         scope.launch {
             stateStore.state.collect { state ->
@@ -279,6 +334,20 @@ class NavigationForegroundService : Service() {
                 tryStartTeslaNavigation()
                 updateNotification()
             }
+        }
+    }
+
+    private fun simulatedC3States() = flow {
+        // Each flag is chosen independently, including the two Keep Close states.
+        while (true) {
+            emit(C3HudState(
+                keepCloseStart = Random.nextBoolean(),
+                keepCloseStop = Random.nextBoolean(),
+                radarFallback = Random.nextBoolean(),
+                kickAss = Random.nextBoolean(),
+                autoSpeedDecrease = Random.nextBoolean(),
+            ))
+            delay(1_500L)
         }
     }
 
@@ -460,6 +529,10 @@ class NavigationForegroundService : Service() {
         private const val CHANNEL_ID = "tesnav_navigation_runtime"
         private const val NOTIFICATION_ID = 1001
         private const val NAVIGATION_OVERLAY_ENABLED = "enabled"
+        private const val NAVIGATION_PIP_ENABLED = "pip_enabled"
+        private const val C3_HUD_ENABLED = "c3_hud_enabled"
+        private const val FAKE_C3_HUD_ENABLED = "fake_c3_hud_enabled"
+        private const val C3_HUD_MAX_AGE_MS = 1_000L
         const val HA_PREFS = "home_assistant_sync"
         const val HA_SYNC_ENABLED = "enabled"
 

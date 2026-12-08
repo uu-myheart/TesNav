@@ -1,15 +1,21 @@
 package com.garan.tesnav
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -26,7 +32,6 @@ import com.amap.api.navi.view.OverviewButtonView
 import com.garan.tesnav.model.NavigationMode
 import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.service.NavigationForegroundService
-import com.garan.tesnav.ui.NavigationOverlay
 import com.garan.tesnav.ui.NavigationStateDialog
 import com.garan.tesnav.ui.SettingsDialog
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +59,12 @@ class NavigationActivity : Activity() {
     private var currentState = NavigationState()
     private var previousMode: NavigationMode? = null
     private var routeRequestSent = false
+    private val supportsPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+    private var pipAutoEnter: Boolean? = null
+    private var activityStarted = false
+    private var activityResumed = false
+    private var mapResumed = false
+    private var wasOverviewBeforePip = false
 
     private val runtimeConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -67,6 +78,7 @@ class NavigationActivity : Activity() {
         override fun onServiceDisconnected(name: ComponentName?) {
             cancelRuntimeObservation()
             runtimeService = null
+            updatePipParams()
             bindRequested = false
             debugButton.isEnabled = false
         }
@@ -81,6 +93,12 @@ class NavigationActivity : Activity() {
         naviView.setLazyOverviewButtonView(overviewButton)
         configureMap()
         configureActions()
+        naviView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                if (isInPictureInPictureMode) refitPipOverview()
+                else updatePipParams(refreshBounds = true)
+            }
+        }
     }
 
     private fun createViewOptions() = AMapNaviViewOptions().apply {
@@ -203,16 +221,21 @@ class NavigationActivity : Activity() {
     private fun observeRuntime(service: NavigationForegroundService) {
         cancelRuntimeObservation()
         stateJob = activityScope.launch {
-            service.stateStore.state.collect(::renderNavigationState)
+            launch { service.stateStore.state.collect(::renderNavigationState) }
+            launch { service.navigationPipEnabled.collect { updatePipParams() } }
         }
     }
 
     private fun renderNavigationState(state: NavigationState) {
         val oldMode = previousMode
         currentState = state
+        updatePipParams()
+        if (isInPictureInPictureMode && !isNavigating()) {
+            finish()
+            return
+        }
         when (state.navigationMode) {
             NavigationMode.IDLE -> {
-                routeActions.visibility = View.GONE
                 if (oldMode != null && oldMode != NavigationMode.IDLE) finish()
                 if (routeRequestSent && !state.errorMessage.isNullOrBlank()) {
                     toast(state.errorMessage)
@@ -220,7 +243,6 @@ class NavigationActivity : Activity() {
                 }
             }
             NavigationMode.ROUTE_PLANNED -> {
-                routeActions.visibility = View.VISIBLE
                 endNavigationButton.visibility = View.GONE
                 realtimeButton.visibility = View.VISIBLE
                 simulationButton.apply {
@@ -232,25 +254,107 @@ class NavigationActivity : Activity() {
                 }
             }
             NavigationMode.REALTIME -> {
-                routeActions.visibility = View.VISIBLE
                 endNavigationButton.visibility = View.VISIBLE
                 realtimeButton.visibility = View.GONE
                 simulationButton.visibility = View.GONE
-                if (oldMode != NavigationMode.REALTIME) enterNavigationView()
+                if (!isInPictureInPictureMode && oldMode != NavigationMode.REALTIME) enterNavigationView()
             }
             NavigationMode.SIMULATION -> {
-                routeActions.visibility = View.VISIBLE
                 endNavigationButton.visibility = View.VISIBLE
                 realtimeButton.visibility = View.GONE
                 simulationButton.apply {
                     text = if (state.simulationPaused) "继续" else "暂停"
                     visibility = View.VISIBLE
                 }
-                if (oldMode != NavigationMode.SIMULATION) enterNavigationView()
+                if (!isInPictureInPictureMode && oldMode != NavigationMode.SIMULATION) enterNavigationView()
             }
-            NavigationMode.ARRIVED -> routeActions.visibility = View.GONE
+            NavigationMode.ARRIVED -> Unit
         }
+        updateRouteActionsVisibility(isInPictureInPictureMode)
         previousMode = state.navigationMode
+    }
+
+    private fun isNavigating(): Boolean = currentState.routePlanned &&
+        (currentState.navigationMode == NavigationMode.REALTIME || currentState.navigationMode == NavigationMode.SIMULATION)
+
+    private fun shouldEnterPip(): Boolean = supportsPip &&
+        runtimeService?.navigationPipEnabled?.value == true && isNavigating() && !isFinishing
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3))
+        val mapBounds = Rect()
+        if (!isInPictureInPictureMode && naviView.getGlobalVisibleRect(mapBounds)) builder.setSourceRectHint(mapBounds)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(false)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams(refreshBounds: Boolean = false) {
+        if (!supportsPip || isInPictureInPictureMode) return
+        val enabled = shouldEnterPip()
+        if (enabled != pipAutoEnter || (enabled && refreshBounds)) {
+            setPictureInPictureParams(buildPipParams(enabled))
+            pipAutoEnter = enabled
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && shouldEnterPip() && !isInPictureInPictureMode) {
+            enterPictureInPictureMode(buildPipParams(autoEnter = false))
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPictureMode, newConfig)
+        syncMapLifecycle()
+        if (inPictureInPictureMode) {
+            if (runtimeService != null && !isNavigating()) {
+                finish()
+                return
+            }
+            wasOverviewBeforePip = naviView.isRouteOverviewNow
+            val options = naviView.viewOptions
+            options.setAutoLockCar(false)
+            naviView.setViewOptions(options)
+            naviView.setShowMode(AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW)
+            refitPipOverview()
+        } else {
+            if (isNavigating()) {
+                enterNavigationView()
+                if (wasOverviewBeforePip) naviView.setShowMode(AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW)
+            }
+            updatePipParams(refreshBounds = true)
+        }
+        updatePipControls(inPictureInPictureMode)
+    }
+
+    private fun refitPipOverview() {
+        // The map must fit the route again once Android has resized it to the PiP bounds.
+        naviView.post {
+            if (isInPictureInPictureMode && !isFinishing && naviView.isAttachedToWindow) {
+                naviView.displayOverview()
+            }
+        }
+    }
+
+    private fun updatePipControls(inPip: Boolean) {
+        val controlsVisibility = if (inPip) View.GONE else View.VISIBLE
+        overviewButton.visibility = controlsVisibility
+        settingsButton.visibility = controlsVisibility
+        debugButton.visibility = controlsVisibility
+        updateRouteActionsVisibility(inPip)
+        naviView.map.uiSettings.apply {
+            isZoomControlsEnabled = !inPip
+            isMyLocationButtonEnabled = !inPip
+        }
+    }
+
+    private fun updateRouteActionsVisibility(inPip: Boolean) {
+        val mode = currentState.navigationMode
+        val show = !inPip && mode != NavigationMode.IDLE && mode != NavigationMode.ARRIVED
+        routeActions.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun enterNavigationView() {
@@ -277,32 +381,46 @@ class NavigationActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        NavigationOverlay.onActivityStarted()
+        activityStarted = true
+        syncMapLifecycle()
         bindRuntimeService()
     }
 
     override fun onResume() {
         super.onResume()
-        naviView.onResume()
-        val options = naviView.viewOptions
-        options.setTilt(0)
-        naviView.setViewOptions(options)
-        naviView.map.moveCamera(CameraUpdateFactory.changeTilt(0f))
+        activityResumed = true
+        syncMapLifecycle()
+        if (!isInPictureInPictureMode) {
+            val options = naviView.viewOptions
+            options.setTilt(0)
+            naviView.setViewOptions(options)
+            naviView.map.moveCamera(CameraUpdateFactory.changeTilt(0f))
+        }
     }
 
     override fun onPause() {
-        naviView.onPause()
+        activityResumed = false
+        syncMapLifecycle()
         super.onPause()
     }
 
     override fun onStop() {
-        NavigationOverlay.onActivityStopped()
+        activityStarted = false
+        syncMapLifecycle()
         cancelRuntimeObservation()
         if (bindRequested) unbindService(runtimeConnection)
         runtimeService = null
         bindRequested = false
         debugButton.isEnabled = false
         super.onStop()
+    }
+
+    private fun syncMapLifecycle() {
+        // Android leaves a visible PiP Activity paused, but the map should continue rendering.
+        val shouldResume = activityStarted && (activityResumed || isInPictureInPictureMode)
+        if (shouldResume == mapResumed) return
+        mapResumed = shouldResume
+        if (shouldResume) naviView.onResume() else naviView.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

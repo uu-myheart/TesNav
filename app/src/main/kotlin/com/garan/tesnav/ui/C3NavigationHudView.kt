@@ -26,6 +26,10 @@ internal class C3NavigationHudView(context: Context) : View(context) {
     private val atlas by lazy { GuidanceAtlas(context) }
 
     private var frame = C3NavigationGuidance.Frame(null, emptyList(), null)
+    private var statusLines = emptyList<String>()
+    private var statusTop = 0f
+    private val statusTextSize = 16f
+    private val statusLineHeight = 22f
     private val inset = 12f
     private val signRadius = 19f
     private val iconWidth = 48f
@@ -46,9 +50,10 @@ internal class C3NavigationHudView(context: Context) : View(context) {
         }
     }
 
-    fun render(newFrame: C3NavigationGuidance.Frame) {
-        if (frame == newFrame) return
+    fun render(newFrame: C3NavigationGuidance.Frame, newStatusLines: List<String>) {
+        if (frame == newFrame && statusLines == newStatusLines) return
         frame = newFrame
+        statusLines = newStatusLines
 
         val turnWidth = frame.turn?.let {
             turnIconLeft = measure(it.distance, 25.75f) + 13f
@@ -59,13 +64,17 @@ internal class C3NavigationHudView(context: Context) : View(context) {
             cameraCenter = maxOf(halfWidth, turnWidth + if (frame.turn == null) 0f else 12f + signRadius)
             cameraCenter + halfWidth
         } ?: 0f
-        contentWidth = maxOf(turnWidth, cameraWidth, frame.lanes.size * laneSlot)
+        val statusWidth = statusLines.maxOfOrNull { measure(it, statusTextSize) } ?: 0f
+        contentWidth = maxOf(turnWidth, cameraWidth, frame.lanes.size * laneSlot, statusWidth)
         val header = when {
             frame.camera != null -> 66f
             frame.turn != null -> iconHeight
             else -> 0f
         }
-        contentHeight = if (frame.lanes.isEmpty()) header else (if (header == 0f) 0f else laneTop) + laneHeight
+        val navigationHeight = if (frame.lanes.isEmpty()) header else (if (header == 0f) 0f else laneTop) + laneHeight
+        val statusHeight = statusLines.size * statusLineHeight
+        statusTop = navigationHeight + if (statusHeight > 0f && navigationHeight > 0f) 8f else 0f
+        contentHeight = statusTop + statusHeight
         requestLayout()
         invalidate()
     }
@@ -93,6 +102,13 @@ internal class C3NavigationHudView(context: Context) : View(context) {
         frame.lanes.forEachIndexed { index, icon ->
             val left = index * laneSlot + 2f
             atlas.draw(canvas, icon, RectF(left, top, left + laneSlot - 4f, top + laneHeight))
+        }
+        if (statusLines.isNotEmpty()) {
+            configureText(statusTextSize, Color.WHITE, Paint.Align.LEFT)
+            statusLines.forEachIndexed { index, line ->
+                val centerY = statusTop + (index + 0.5f) * statusLineHeight
+                canvas.drawText(line, 0f, baseline(centerY), text)
+            }
         }
         canvas.restore()
     }

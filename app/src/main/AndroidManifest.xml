@@ -37,6 +37,8 @@
 
         <activity
             android:name=".NavigationActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:supportsPictureInPicture="true"
             android:exported="false" />
 
         <service
