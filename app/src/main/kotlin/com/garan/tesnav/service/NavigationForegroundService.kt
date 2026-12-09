@@ -532,7 +532,7 @@ class NavigationForegroundService : Service() {
         private const val NAVIGATION_PIP_ENABLED = "pip_enabled"
         private const val C3_HUD_ENABLED = "c3_hud_enabled"
         private const val FAKE_C3_HUD_ENABLED = "fake_c3_hud_enabled"
-        private const val C3_HUD_MAX_AGE_MS = 1_000L
+        private const val C3_HUD_MAX_AGE_MS = 2_000L
         const val HA_PREFS = "home_assistant_sync"
         const val HA_SYNC_ENABLED = "enabled"
 

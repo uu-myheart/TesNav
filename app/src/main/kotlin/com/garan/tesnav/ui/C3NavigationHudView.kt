@@ -90,7 +90,9 @@ internal class C3NavigationHudView(context: Context) : View(context) {
         }
         val navigationHeight = if (frame.lanes.isEmpty()) header else (if (header == 0f) 0f else laneTop) + laneHeight
         val statusHeight = statusLines.size * statusLineHeight
-        statusTop = navigationHeight + if (statusHeight > 0f && navigationHeight > 0f) 8f else 0f
+        statusTop = navigationHeight +
+            (if (statusHeight > 0f && navigationHeight > 0f) 8f else 0f) +
+            (if (statusHeight > 0f && cpuMaxTempC != null) statusLineHeight else 0f)
         val mainHeight = maxOf(statusTop + statusHeight, if (openpilotEnabled) 18f else 0f)
         temperatureTop = mainHeight + if (cpuMaxTempC != null && mainHeight > 0f) 4f else 0f
         contentHeight = temperatureTop + if (cpuMaxTempC != null) 18f else mainHeight
