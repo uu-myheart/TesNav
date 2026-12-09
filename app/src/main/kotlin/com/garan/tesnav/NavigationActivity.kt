@@ -196,7 +196,7 @@ class NavigationActivity : Activity() {
         }
         debugButton.setOnClickListener {
             runtimeService?.let { service ->
-                NavigationStateDialog(this, activityScope, service.stateStore.state).show()
+                NavigationStateDialog(this, activityScope, service.stateStore.state, service.exporter.c3HudState).show()
             }
         }
     }
