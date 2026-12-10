@@ -34,6 +34,7 @@ import com.garan.tesnav.model.NavigationMode
 import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.service.NavigationForegroundService
 import com.garan.tesnav.ui.NavigationStateDialog
+import com.garan.tesnav.ui.C3SettingsDialog
 import com.garan.tesnav.ui.SettingsDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var planButton: Button
     private lateinit var settingsButton: ImageButton
     private lateinit var debugButton: ImageButton
+    private lateinit var c3SettingsButton: ImageButton
 
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var runtimeService: NavigationForegroundService? = null
@@ -67,6 +69,7 @@ class MainActivity : Activity() {
             val service = (binder as NavigationForegroundService.LocalBinder).getService()
             runtimeService = service
             debugButton.isEnabled = true
+            c3SettingsButton.isEnabled = true
             observeRuntime(service)
         }
 
@@ -75,6 +78,7 @@ class MainActivity : Activity() {
             runtimeService = null
             bindRequested = false
             debugButton.isEnabled = false
+            c3SettingsButton.isEnabled = false
         }
     }
 
@@ -108,6 +112,9 @@ class MainActivity : Activity() {
         debugButton = floatingIconButton(R.drawable.ic_bug_report, "查看 NavigationState").apply {
             isEnabled = false
         }
+        c3SettingsButton = floatingIconButton(R.drawable.ic_comma_settings, "打开 C3 设置").apply {
+            isEnabled = false
+        }
     }
 
     private fun createRootView(): FrameLayout = FrameLayout(this).apply {
@@ -118,6 +125,7 @@ class MainActivity : Activity() {
         })
         addView(settingsButton, leftButtonParams(stackLevel = 2))
         addView(debugButton, leftButtonParams(stackLevel = 3))
+        addView(c3SettingsButton, leftButtonParams(stackLevel = 4))
     }
 
     private fun leftButtonParams(stackLevel: Int) = FrameLayout.LayoutParams(dp(52), dp(52)).apply {
@@ -185,6 +193,11 @@ class MainActivity : Activity() {
         debugButton.setOnClickListener {
             runtimeService?.let { service ->
                 NavigationStateDialog(this, activityScope, service.stateStore.state, service.exporter.c3HudState).show()
+            }
+        }
+        c3SettingsButton.setOnClickListener {
+            runtimeService?.let { service ->
+                C3SettingsDialog(this, activityScope, service.exporter).show()
             }
         }
     }

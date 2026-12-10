@@ -7,6 +7,7 @@ import com.garan.tesnav.model.GeoPoint
 import com.garan.tesnav.model.NavigationState
 import com.garan.tesnav.util.RouteGeometrySimplifier
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -19,7 +20,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -68,6 +71,7 @@ private data class CommaWireData(
 
 /** Local receipt time is monotonic and does not require synchronized clocks. */
 data class ReceivedC3HudState(val state: C3HudState, val receivedAtMs: Long)
+data class C3SettingResult(val name: String, val value: Any?, val success: Boolean, val error: String?)
 
 /** Persistent WebSocket transport for navigation uploads and C3 HUD snapshots. */
 class WebSocketNavigationDataExporter(
@@ -81,6 +85,10 @@ class WebSocketNavigationDataExporter(
     override val lastError: StateFlow<String?> = mutableLastError
     private val mutableC3HudState = MutableStateFlow<ReceivedC3HudState?>(null)
     val c3HudState: StateFlow<ReceivedC3HudState?> = mutableC3HudState.asStateFlow()
+    private val mutableC3Settings = MutableStateFlow<Map<String, Any>?>(null)
+    val c3Settings: StateFlow<Map<String, Any>?> = mutableC3Settings.asStateFlow()
+    private val mutableC3SettingResults = MutableSharedFlow<C3SettingResult>(extraBufferCapacity = 16)
+    val c3SettingResults: SharedFlow<C3SettingResult> = mutableC3SettingResults
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gson = Gson()
@@ -147,6 +155,24 @@ class WebSocketNavigationDataExporter(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (socket !== webSocket || !running) return
+                val document = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull() ?: return
+                if (document.has("settings")) {
+                    val values = document.getAsJsonObject("settings") ?: return
+                    mutableC3Settings.value = values.entrySet().associate { (name, element) ->
+                        name to (if (element.isJsonPrimitive && element.asJsonPrimitive.isBoolean) element.asBoolean else element.asInt)
+                    }
+                    return
+                }
+                if (document.has("settingResult")) {
+                    val result = document.getAsJsonObject("settingResult") ?: return
+                    val name = result.get("name")?.takeUnless { it.isJsonNull }?.asString ?: return
+                    val success = result.get("success")?.asBoolean == true
+                    val value = result.get("value")?.takeUnless { it.isJsonNull }?.let {
+                        if (it.asJsonPrimitive.isBoolean) it.asBoolean else it.asInt
+                    }
+                    mutableC3SettingResults.tryEmit(C3SettingResult(name, value, success, result.get("error")?.asString))
+                    return
+                }
                 val envelope = runCatching {
                     gson.fromJson(text, CommaWireEnvelope::class.java)
                 }.getOrNull() ?: return
@@ -184,6 +210,14 @@ class WebSocketNavigationDataExporter(
             }
         })
     }
+
+    fun requestC3Settings(): Boolean {
+        mutableC3Settings.value = null
+        return socket?.send("{\"settingsGet\":true}") == true
+    }
+
+    fun setC3Setting(name: String, value: Any): Boolean =
+        socket?.send(gson.toJson(mapOf("setting" to mapOf("name" to name, "value" to value)))) == true
 
     fun publishRoute(pathId: Long, totalDistanceMeters: Int, points: List<GeoPoint>) {
         val revision = routeRevision.incrementAndGet()
